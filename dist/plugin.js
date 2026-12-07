@@ -5,12 +5,12 @@ const fs = require('fs');
 const fsp = require('fs/promises');
 const crypto = require('crypto');
 
-exports.version = 7.4;
+exports.version = 7.5;
 exports.apiRequired = 8.87;
 exports.repo = "hugo529100/hfs-Doc-viewer";
-exports.description = "Text editor with fullscreen dialog, saved versions, unified timeline, VSCode theme. Metadata lives next to the file in cache/docviewer/, keyed by filename (no hashes).";
+exports.description = "Text editor with fullscreen dialog, saved versions, unified timeline, VSCode theme. Markdown files can be previewed GitHub-style (tables, task lists, code blocks) and switched back to source editing. Metadata lives next to the file in cache/docviewer/, keyed by filename (no hashes).";
 
-exports.frontend_js = ['editor.js', 'theme.js', 'main.js'];
+exports.frontend_js = ['editor.js', 'theme.js', 'markdown.js', 'main.js'];
 exports.frontend_css = ['style.css'];
 
 const DEFAULT_EDITABLE_EXTS = [
@@ -43,6 +43,22 @@ exports.config = {
             { value: 'gbk', label: 'GBK (ANSI)' },
             { value: 'latin1', label: 'Latin-1 (ANSI)' },
         ],
+    },
+
+    mdPreview: {
+        frontend: true,
+        type: 'boolean',
+        label: 'Markdown preview',
+        defaultValue: true,
+        helperText: 'Open .md / .markdown files in a GitHub-style rendered view (tables with borders, task lists, code blocks). A Preview / Edit button in the toolbar switches back to source editing.',
+    },
+    mdSoftBreaks: {
+        showIf: x => x.mdPreview !== false,
+        frontend: true,
+        type: 'boolean',
+        label: 'Markdown: single newline = line break',
+        defaultValue: false,
+        helperText: 'GitHub renders a single newline inside a paragraph as a space. Turn this on to keep the author line breaks (handy for Chinese documents).',
     },
 
     autoBackup: {
@@ -82,6 +98,7 @@ exports.config = {
 };
 
 exports.changelog = [
+    { version: 7.5, message: "Markdown support: .md files open in a GitHub-style preview (full-width tables with borders and alignment, task lists, nested lists, blockquotes/alerts, fenced code, reference links) and can switch back to source editing. Tables and content use the full dialog width and wrap instead of showing a horizontal scrollbar. Rendered output is sanitized and resolved against the file's own folder." },
     { version: 7.3, message: "Read-only operations (open, History, lazy cleanup) no longer create cache/docviewer/. The folder is only created when the first write happens (save, draft snapshot, record version)." },
     { version: 7.2, message: "autoBackup is now the master switch: when OFF, no cache folder is created at all. Related options are hidden. Orphan sweep is built-in." },
     { version: 7.1, message: "Metadata directories are now keyed by filename (not MD5)." },

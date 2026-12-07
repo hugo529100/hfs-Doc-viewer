@@ -12,6 +12,25 @@
 
     const CACHE_ENABLED = cfg.autoBackup !== false;
 
+    // ============================================================
+    // Markdown 預覽（.md / .markdown / .mdown / .mkd / .mdx）
+    // ============================================================
+    const MD_PREVIEW_ENABLED = cfg.mdPreview !== false;
+    const MD_SOFT_BREAKS = cfg.mdSoftBreaks === true;
+    const MD_PREVIEW_MAX_CHARS = 400000;
+    const MD_NAME_RE = /\.(?:md|markdown|mdown|mkd|mdx)$/i;
+
+    function isMarkdownName(name) {
+        return MD_NAME_RE.test(String(name || ''));
+    }
+
+    function cssEscape(value) {
+        if (typeof CSS !== 'undefined' && CSS && typeof CSS.escape === 'function') {
+            return CSS.escape(String(value));
+        }
+        return String(value).replace(/["\\]/g, '\\$&');
+    }
+
     const API = '/~/api/doc-viewer/';
 
     const HL_AUTO_MAX = 100000;
@@ -708,8 +727,9 @@
 
     function openEditorDialog(ent) {
         let dialog;
+        const mdFile = MD_PREVIEW_ENABLED && isMarkdownName(ent.name || ent.n || '');
         const dialogDescriptor = {
-            title: 'Editing ' + (ent.name || ent.n || ''),
+            title: (mdFile ? 'Markdown · ' : 'Editing ') + (ent.name || ent.n || ''),
             Content() {
                 const [value, change] = r.useState('');
                 const [originalContent, setOriginalContent] = r.useState('');
@@ -727,6 +747,11 @@
                 });
                 const [highlightOn, setHighlightOn] = r.useState(() => {
                     try { return localStorage.getItem('dv.highlight') === '1'; } catch { return false; }
+                });
+                const isMd = MD_PREVIEW_ENABLED && isMarkdownName(ent.name || ent.n || '');
+                const [previewMode, setPreviewMode] = r.useState(() => {
+                    if (!isMd) return false;
+                    try { return localStorage.getItem('dv.mdPreview') !== '0'; } catch { return true; }
                 });
                 const [undoStack, setUndoStack] = r.useState([]);
                 const [redoStack, setRedoStack] = r.useState([]);
@@ -920,7 +945,7 @@
                         el.removeEventListener('scroll', onScroll);
                         if (raf) cancelAnimationFrame(raf);
                     };
-                }, [loading, wrapMode]);
+                }, [loading, wrapMode, previewMode]);
 
                 r.useEffect(() => {
                     const el = scrollRef.current;
@@ -933,7 +958,7 @@
                     }
                     const ev = new Event('scroll');
                     el.dispatchEvent(ev);
-                }, [fontScale, loading]);
+                }, [fontScale, loading, previewMode]);
 
                 r.useEffect(() => {
                     if (!searchOpen || searchMatches.length === 0) return;
@@ -976,6 +1001,39 @@
                     if (!highlighter) return () => escapeHtml(hlInput);
                     return () => buildViewportHighlight(hlInput, viewStart, viewEnd, highlighter);
                 }, [hlInput, value, searchOpen, searchMatches, searchIndex, hlActive, ext, viewStart, viewEnd]);
+
+                // Markdown 預覽：只在預覽模式下渲染，內容變更（含歷史還原）即時更新
+                const previewTooLarge = isMd && value.length > MD_PREVIEW_MAX_CHARS;
+                const mdHtml = r.useMemo(() => {
+                    if (!previewMode || !isMd || previewTooLarge) return '';
+                    const renderer = window.DocViewerMarkdown;
+                    if (!renderer || typeof renderer.render !== 'function') {
+                        return '<p class="dv-md-notice">Markdown renderer is not loaded. Reload the page.</p>';
+                    }
+                    try {
+                        return renderer.render(value, { baseUri: uri, softBreaks: MD_SOFT_BREAKS });
+                    } catch (e) {
+                        return '<pre class="dv-md-error">' + escapeHtml(String((e && e.message) || e)) + '</pre>';
+                    }
+                }, [previewMode, isMd, previewTooLarge, value, uri]);
+
+                const onPreviewClick = (e) => {
+                    const target = e.target;
+                    if (!target || typeof target.closest !== 'function') return;
+                    const link = target.closest('a');
+                    if (!link) return;
+                    const href = link.getAttribute('href') || '';
+                    if (href.charAt(0) !== '#') return;
+                    e.preventDefault();
+                    let id = href.slice(1);
+                    try { id = decodeURIComponent(id); } catch (err) {}
+                    const container = e.currentTarget;
+                    const findById = (key) => {
+                        try { return container.querySelector('[id="' + cssEscape(key) + '"]'); } catch (err) { return null; }
+                    };
+                    const el = findById('dv-md-' + id) || findById(id);
+                    if (el && el.scrollIntoView) el.scrollIntoView({ block: 'start', behavior: 'smooth' });
+                };
 
                 const [charCount, setCharCount] = r.useState({ chars: 0, lines: 0 });
                 r.useEffect(() => {
@@ -1092,6 +1150,18 @@
                     setHighlightOn(next);
                     try { localStorage.setItem('dv.highlight', next ? '1' : '0'); } catch {}
                 };
+                const closeSearch = () => {
+                    setSearchOpen(false);
+                    setSearchTerm('');
+                    setSearchIndex(0);
+                };
+                const togglePreview = () => {
+                    if (!isMd) return;
+                    const next = !previewMode;
+                    setPreviewMode(next);
+                    try { localStorage.setItem('dv.mdPreview', next ? '1' : '0'); } catch {}
+                    if (next) closeSearch();
+                };
 
                 const toggleSearch = () => {
                     const next = !searchOpen;
@@ -1205,10 +1275,20 @@
                         HFS.h('span', { key: 'size', className: 'dv-toolbar-size' },
                             ent.s != null ? formatBytes(ent.s) : ''),
                         HFS.h('span', { key: 'right-group', className: 'dv-toolbar-right' }, [
+                            isMd && HFS.h('button', {
+                                key: 'md-toggle', type: 'button',
+                                title: previewMode
+                                    ? 'Show Markdown source (edit)'
+                                    : 'Show GitHub-style rendered Markdown',
+                                className: 'dv-btn dv-btn-wide dv-btn-md' + (previewMode ? ' active' : ''),
+                                onClick: togglePreview,
+                            }, previewMode ? 'Edit' : 'Preview'),
                             HFS.h('button', {
-                                key: 'search', type: 'button', title: 'Search (Ctrl+F)',
+                                key: 'search', type: 'button',
+                                title: previewMode ? 'Search is available in edit mode' : 'Search (Ctrl+F)',
                                 className: 'dv-btn dv-btn-icon' + (searchOpen ? ' active' : ''),
-                                onClick: toggleSearch
+                                onClick: toggleSearch,
+                                disabled: previewMode,
                             }, '\uFE0EⓈ'),
                             HFS.h('button', {
                                 key: 'hl', type: 'button',
@@ -1252,7 +1332,17 @@
                         ]),
                     ]),
                     searchBar,
-                    HFS.h('div', {
+                    previewMode && isMd ? HFS.h('div', { key: 'md-preview', className: 'dv-md-scroll' },
+                        previewTooLarge
+                            ? HFS.h('div', { key: 'too-large', className: 'dv-md-notice' },
+                                'This file is too large to preview (' + formatBytes(value.length) + '). Switch to Edit mode.')
+                            : HFS.h('div', {
+                                key: 'md-body',
+                                className: 'dv-md-preview',
+                                onClick: onPreviewClick,
+                                dangerouslySetInnerHTML: { __html: mdHtml },
+                            })
+                    ) : HFS.h('div', {
                         key: 'editor',
                         ref: scrollRef,
                         className: 'dv-editor-scroll' + (wrapMode === 'off' ? ' no-wrap' : '')
@@ -1451,10 +1541,19 @@
                 }
             }
         }
+        if ('mdPreview' in newCfg || 'mdSoftBreaks' in newCfg) {
+            const newPreview = newCfg.mdPreview !== false;
+            const newBreaks = newCfg.mdSoftBreaks === true;
+            if (newPreview !== MD_PREVIEW_ENABLED || newBreaks !== MD_SOFT_BREAKS) {
+                if (confirm('Markdown preview options changed. Reload page to apply?')) {
+                    location.reload();
+                }
+            }
+        }
     });
 
     window.DocViewer = {
-        version: '8.6.0',
+        version: '8.7.0',
         config: cfg,
         cacheEnabled: CACHE_ENABLED,
         editableExts: EDITABLE_EXTS,
@@ -1462,7 +1561,7 @@
         openEditorDialog,
         IconHijack,
     };
-    console.log('[doc-viewer] loaded, version 8.6.0, cacheEnabled:', CACHE_ENABLED,
+    console.log('[doc-viewer] loaded, version 8.7.0, cacheEnabled:', CACHE_ENABLED,
         'supported:', ALL_SUPPORTED_EXTS.length,
         'iconHijack:', EDITABLE_EXTS.length);
 }
